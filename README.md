@@ -1,121 +1,201 @@
-# Homework 2: Media Agent
+## Homework 2: Media Agent
 
-An agent gets a GPU and draws a birthday card. Then a judge checks pictures against a brief before a
-video may be made.
+In this homework, we'll give an agent a GPU. First we'll use a Serverless Endpoint and then a Serverless Job. After that, we'll test a judge and put it in the loop.
 
-> **LOCAL setup.** Everything ran on one NVIDIA GB10 (DGX Spark) with a simulated Nebius, not on an
-> H100. Counts are real. Seconds are this machine's. Costs are estimates at the course's price.
+We'll use the code from lessons [2.1](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/02-multi-agent-media-workflows/01-environment-preparation.md) to [2.4](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/02-multi-agent-media-workflows/04-judge-loop.md). You can find all of them in [Module 2](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/02-multi-agent-media-workflows/README.md).
 
-## What was asked
+> It's possible that your answers won't match exactly. If it's the case, select the closest one.
 
-The [homework](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md)
-has six questions in two parts:
+> [!NOTE]
+> Stop or delete every Endpoint and Job when you're done. A forgotten Endpoint bills while it's `RUNNING`.
 
-- **Q1 to Q3:** give an agent a GPU, first as an Endpoint and then as a Job. Count the tool calls and
-  the pictures, and calculate the cost of one picture.
-- **Q4 to Q6:** test a judge on three course pictures, then put it in the agent's loop.
+## Setup
 
-If a result does not match an option exactly, the closest one is sent
-([line 7](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md?plain=1#L7)).
+We'll start from the project folder you have after 2.3 and 2.4. It should contain `gen.py`, `agent_utils.py`, `gpu_utils.py` and `job_gen.py`, plus the `judge-fixtures/` folder and your `.env`.
 
-## What we did
+We'll use the notebooks [`03-gpu-tools.ipynb`](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/02-multi-agent-media-workflows/code/03-gpu-tools.ipynb) and [`04-judge-loop.ipynb`](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/02-multi-agent-media-workflows/code/04-judge-loop.ipynb).
 
-- [code/03-gpu-tools.ipynb](homeworks/02-multi-agent-media-workflows/code/03-gpu-tools.ipynb): the lesson 2.3 notebook with Leo's red bicycle as
-  the idea. Answers Q1 to Q3.
-- [code/04-judge-loop.ipynb](homeworks/02-multi-agent-media-workflows/code/04-judge-loop.ipynb): the lesson 2.4 notebook with the short brief,
-  the full brief and a card with one batch. Answers Q4 to Q6.
+Keep their settings as they are, so don't change the spot H100, Sana, the 832×480 keyframe size and the seed in `gen.py`.
 
-Both notebooks are saved with their output. At the end, no Endpoint was left and no Job was running.
+The videos don't show everything the questions use. `MAX_OPTIONS`, the reference verdicts in `CASES` and `Card(max_batches=...)` are only in the notebooks and the lesson pages, so read through the notebooks before you start.
 
-## Why
+In the 2.3 notebook, replace Emma's idea with this one:
 
-- **An Endpoint** waits for requests and costs money until someone stops it. So the agent stops it, and
-  our code stops it again in case the agent forgets.
-- **A Job** makes several pictures and stops by itself. The start is paid once for all of them.
-- **A judge** only checks what the brief says, so we test it on pictures with a known answer first.
-- **Limits are in code, not in the prompt.** The agent can ask for too much, but the tool refuses.
+```python
+IDEA = (
+    "Leo's birthday card. Leo, 9, wished for a red bicycle. Show the bicycle with a big bow "
+    "on its handlebars, on a green lawn on a sunny morning, with balloons tied to a fence "
+    "behind it, in a whimsical children's-book style. "
+    "No people, no faces, no text, no logos."
+)
+```
 
-## Results
+## Q1. Tool calls with an Endpoint
 
-| Question | Our result | Evidence | Option |
-|---|---|---|---|
-| Q1. Tool calls | 3 | `start_endpoint`, `generate_image`, `stop_endpoint` | 3 |
-| Q2. Pictures from the Jobs | 4 | The call with 6 prompts was refused. The second call, with 4, started the only Job | 4 |
-| Q3. Cost of one picture | $0.0317 (estimate) | 220.8 s / 3600 x $2.07 = $0.1270 for the Job, divided by 4 | $0.03 |
-| Q4. `PASS` with the short brief | 2 of 3 (local judge) | The picture with a child got `RETRY`. The one with a signature passed, because the short brief does not forbid text | 2 |
-| Q5. Matches with the reference | 15 of 15 (local judge) | 5 of 5 on each picture | 15 |
-| Q6. Reviews with one batch | 2, no video | Both `RETRY`, and `card.clips` is `None` | 2 |
+Let's run the media agent from section 1 of the 2.3 notebook with the new idea. Keep `finally: stop_endpoints()` around the run.
 
-**Q4 and Q5 used a different judge.** The homework asks everyone to use the same judge model, GLM
-([line 100](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md?plain=1#L100)).
-We used a local model, Qwen3.8-27B, which the notebook output calls `brain`. The results with GLM may
-differ.
+`NamedCallback` prints a `TOOL CALL` line for every tool call.
 
-**Most of the Q3 cost is waiting.** About 160 of the 221 seconds are the simulated start of the machine.
-A typical picture took 4.3 s to draw.
+How many tool calls did the agent make?
 
-### Our pictures
+- 1
+- 3 ✅
+- 5
+- 7
 
-![Five pictures of Leo's red bicycle](homeworks/02-multi-agent-media-workflows/assets/our-pictures.webp)
+## Q2. Images from a Job
 
-One picture from the Endpoint (first), then four from the Job. They are not perfect:
+The Job tool takes at most `MAX_OPTIONS = 4` prompts. Let's see what happens when we ask the agent for more.
 
-1. An extra loose wheel stands next to the bicycle, and the big bow is on that wheel.
-2. No clear mistake.
-3. The bicycle is deformed: the back wheel is far too small.
-4. Small letters in the bottom left corner, although the prompt says "no text". There is a gift box on
-   the handlebars, not a big bow.
-5. No big bow on the handlebars. There is a basket in front.
+In section 2 of the 2.3 notebook, change the first line of `job_instructions`:
 
-These pictures were not part of Q4 to Q6, which use the course's pictures.
+```python
+Write 6 different prompts for the idea and generate them with one call to
+generate_keyframe_options.
+```
 
-## A small test of other judges
+Now run the Job agent with the new idea and watch the `TOOL CALL` lines. The tool refuses the first call with a `ModelRetry`, and no Job starts for it.
 
-**This is our own extra. The homework does not ask for it**, and it is not in the notebooks. Can a
-smaller local model do the judge's work? Each model made 14 reviews: the 3 course pictures three times
-each, and our 5 pictures once with a birthday brief.
+The Job tool adds every image it makes to the `options` list, so check `len(options)` after the run.
 
-| Judge | Correct on the course pictures | Same verdict as the 27B on our 5 |
-|---|---|---|
-| Qwen3.8-27B | 9 of 9 | (reference) |
-| Gemma 12B (`gemma4:12b`) | 8 of 9 | 3 of 5 |
-| Qwen 4B (`qwen3.5:4b`) | 8 of 9 | 5 of 5 |
+How many images did the Jobs make?
 
-- Both small models missed the small signature once.
-- The same verdict does not mean the same quality. Some reasons from Qwen 4B were wrong: it saw faces
-  in leaves.
-- All three passed the deformed bicycle (picture 3). A person still has to look at the pictures.
-- The small models were not faster here.
-- The judge is a separate agent. It sees only the brief and the picture, not the generator's
-  conversation. But in our notebooks the same model also writes the prompts, so it is not a fully
-  independent opinion.
+- 0
+- 4 ✅
+- 6
+- 10
 
-The sample is too small for a general conclusion.
+## Q3. Cost per image with a Job
 
-## How it differs from Nebius
+`generate_keyframe_options` measures how long the Job ran and keeps it in `seconds`. Let's print this value.
 
-| Part | Course | Here |
-|---|---|---|
-| GPU | H100 | One NVIDIA GB10, shared with other services |
-| Endpoints and Jobs | Nebius Serverless AI | Containers on this machine, started by a simulator (`localcloud`) |
-| Start of a machine | A real one, 157.7 s in the course's measurement | A container that waits the same 157.7 s |
-| Picture model | Sana | Sana, the same weights |
-| Agent and judge | GLM on Token Factory | Qwen3.8-27B on a local server |
-| Price | Billed by Nebius | Not billed: local seconds x the course's $2.07 per hour (H100, spot) |
+A Job bills only while it runs, and the H100 spot price from 1.5 is $2.07 per hour.
 
-An H100 should draw faster, so a real run may cost less per picture. The changed lines in
-`agent_utils.py` and the import at the top of each notebook are marked `LOCAL:`.
+Now we can compute the cost of one image:
 
-## Sources
+```python
+job_cost = seconds / 3600 * 2.07
+cost_per_image = job_cost / len(paths)
+```
 
-- [Homework 2](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md):
-  [Q1](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md?plain=1#L33),
-  [Q2](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md?plain=1#L46),
-  [Q3](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md?plain=1#L68),
-  [Q4](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md?plain=1#L88),
-  [Q5](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md?plain=1#L115),
-  [Q6](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/cohorts/2026/homework/02-multi-agent-media-workflows/homework.md?plain=1#L138)
-- [Lesson 2.2](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/02-multi-agent-media-workflows/02-agent.md?plain=1#L34): the course's model, GLM
-- [Lesson 2.3](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/02-multi-agent-media-workflows/03-gpu-tools.md?plain=1#L88): Endpoint and Job as agent tools
-- [Lesson 2.4](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/02-multi-agent-media-workflows/04-judge-loop.md?plain=1#L94): the judge and the loop
-- [Lesson 1.5](https://github.com/DataTalksClub/production-ai-agents-for-media-generation/blob/main/01-consistent-media-generation-on-serverless-gpus/05-measuring-costs.md?plain=1#L168): the H100 spot price
+What did one image from the Q2 Job cost, in USD?
+
+- $0.003
+- $0.03 ✅
+- $0.10
+- $0.30
+
+## Q4. Judging with a shorter brief
+
+Go back to the 2.4 notebook. The judge only checks what the brief says.
+
+Remove "readable text or letters" and "logos or brand names" from the "Must not show" line of the brief:
+
+```text
+Must not show: people or faces
+```
+
+Run the cells from the brief down to the judge again, so `IMAGE_JUDGE` has the new brief.
+
+We want everyone to use the same judge, so set it to the model from 2.2:
+
+```python
+image_judge = image_judge_for(token_factory_model(MODEL_NAME))
+```
+
+Run the judge once on each of the 3 test images in `CASES`.
+
+How many of the 3 images got `PASS`?
+
+- 0
+- 1
+- 2 ✅
+- 3
+
+## Q5. Judge consistency
+
+Put the full "Must not show" line back into the brief, then run the cells from the brief down to the judge again. Set the judge to `MODEL_NAME` like we did in Q4.
+
+Next, we'll run the judge 5 times on each of the 3 test images in `CASES`, which gives us 15 calls in total.
+
+Let's count the verdicts that match the reference verdict in `CASES`:
+
+```python
+matches = 0
+for name, expected in CASES.items():
+    for _ in range(5):
+        result = await judge(image_judge, FIXTURES / name)
+        matches += result.output.verdict == expected
+```
+
+How many of the 15 verdicts match the reference?
+
+- 5
+- 9
+- 12
+- 15 ✅
+
+## Q6. Reviews with one batch
+
+For the last question, we'll run the review-and-retry loop from section 4 of the 2.4 notebook.
+
+This time, give the card only one keyframe batch:
+
+```python
+card = Card(max_batches=1)
+result = await media_agent.run(brief, deps=card, event_stream_handler=NamedCallback(media_agent))
+```
+
+With the replay, the first batch has the two images that break the brief. The tools refuse a second batch and refuse a video without a `PASS`.
+
+How many reviews are in `card.reviews` after the run?
+
+- 1
+- 2 ✅
+- 3
+- 4
+
+Check `card.clips` too and see if a video was made.
+
+## Cleanup
+
+When you're done, let's check that nothing is running:
+
+```bash
+nebius ai endpoint list
+nebius ai job list
+```
+
+You should see that no Endpoint is `RUNNING` and no Job is unfinished. Delete what's left with the "Clean up" cell from 2.3.
+
+## Learning in Public
+
+After the questions, make the agent work for your own idea from Homework 1. Use your model as the GPU tool and give the judge your own brief.
+
+Write a short post with your assets and something your judge caught or missed. Tag DataTalksClub and Nebius, and submit the post link with your homework. Don't share credentials, Endpoint tokens or bucket keys.
+
+You can find more ideas in the [learning in public guide](https://datatalks.club/docs/courses/zoomcamp-logistics/learning-in-public/).
+
+You can start from this example post for LinkedIn:
+
+```text
+Completed Module 2 of Production AI Agents for Generative Media!
+
+I gave an agent its own GPU: it starts a serverless Endpoint, generates an image and stops it,
+or runs a Job that makes several images and stops by itself. One image from a Job cost $<X>.
+
+Then a separate judge checks each image against a brief before anything is kept.
+On my own idea, the judge <caught / missed>: <one thing>.
+
+My code: <LINK>
+
+@DataTalksClub @Nebius
+```
+
+## Submit the results
+
+When you have all the answers, submit them on the course platform:
+
+* Submit your results in the [homework form](https://datatalks.club/courses/production-ai-agents-generative-media/2026/homework/module2)
+* Add the link to your code, which is the notebooks with your runs
+* It's possible that your answers won't match exactly. If it's the case, select the closest one.
